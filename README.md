@@ -1,0 +1,53 @@
+# Tomato Live
+
+Tomato Live is a single deployable backend for order dispatch and live tracking. Planned modules are auth, orders, payments, riders, dispatch, tracking, and support. This repository currently contains the **foundation module only**. No hosted link or test login exists yet.
+
+## Setup
+
+Requires Node.js 22+, npm, and Docker Compose.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d postgres redis
+npm install
+npm run dev
+```
+
+OpenAPI UI: `http://localhost:3000/docs`. The foundation does not yet connect application repositories to PostgreSQL or Redis; those are planned module work.
+
+## Environment
+
+See [.env.example](.env.example). `JWT_SECRET` must be at least 32 characters. `PAYMENT_WEBHOOK_SECRET` defaults in the example to the mock contract value `whsec_aiopen_r2_test`; use environment configuration and never commit a production secret. `EVAL_ENABLED` is false by default.
+
+## Contract defaults (assumptions)
+
+The prompt leaves these fields unspecified; these are proposed defaults pending review:
+
+- Amounts are integer minor currency units (for example, cents); currency defaults to USD.
+- Order creation accepts `restaurant_id`, `items` (`product_id`, `quantity`, `unit_price`), and `delivery_address` (`line1`, `city`, `lat`, `lng`). Prices are server checked once restaurant/product data exists.
+- The mock payment amount is compared to `orders.total` in the same integer minor units.
+- Support will use tools named `list_customer_orders` and `get_customer_order`; each tool must scope by the authenticated customer. Tool names and response fields need confirmation before support implementation.
+- Test actor creation is available only when `EVAL_ENABLED=true`; generated actor tokens use the same JWT role claims as normal auth.
+
+No test logins are seeded in the foundation.
+
+## API and SSE usage
+
+The agreed paths are `POST /api/orders` (with `Idempotency-Key`), `POST /api/orders/:id/status`, rider location and offer routes, `GET /api/orders/:id`, `GET /api/orders/:id/track` (SSE), `POST /api/support/ask`, `POST /api/payments/webhook`, and gated `POST /api/eval/actors`. Route payloads beyond those explicitly given are pending the proposed defaults above. SSE event shape is not specified yet.
+
+## Tests and simulator
+
+Run tests with `npm test`. The simulator and its command are not implemented yet; they will be added with the simulator module.
+
+## Feature status
+
+| Feature | Status |
+|---|---|
+| Fastify foundation, config validation, shared error shape, OpenAPI UI | Implemented; awaiting your confirmation |
+| PostgreSQL/Redis runtime integration and migrations | Planned |
+| Auth, eval hooks, orders, payments, riders, dispatch, tracking, support | Planned |
+| Hosted deployment and live link | Blocked on deployment target/credentials; not deployed |
+
+## AI usage log
+
+AI assisted with the initial scaffold, proposed assumptions, and documentation. No AI support endpoint is implemented yet.
