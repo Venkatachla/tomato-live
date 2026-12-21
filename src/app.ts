@@ -1,8 +1,12 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyError } from '@fastify/error';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import jwt from '@fastify/jwt';
 import { readConfig, type AppConfig } from './config/env.js';
+import { Pool } from 'pg';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerEvalRoutes } from './routes/eval.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
@@ -17,15 +21,17 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     openapi: {
       info: { title: 'Tomato Live API', version: '0.1.0' },
       tags: [
-        { name: 'auth' }, { name: 'orders' }, { name: 'payments' },
+        { name: 'auth' }, { name: 'eval' }, { name: 'orders' }, { name: 'payments' },
         { name: 'riders' }, { name: 'dispatch' }, { name: 'tracking' }, { name: 'support' },
       ],
     },
   });
   await app.register(swaggerUi, { routePrefix: '/docs' });
   await app.register(jwt, { secret: config.JWT_SECRET });
+  const pool = new Pool({ connectionString: config.DATABASE_URL });
+  app.addHook('onClose', async () => { await pool.end(); });
 
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler((error: FastifyError, request, reply) => {
     request.log.error(error);
     const statusCode = error.statusCode && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
     void reply.status(statusCode).send({
@@ -35,6 +41,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       },
     });
   });
+
+  await registerAuthRoutes(app, pool);
+  await registerEvalRoutes(app, pool, config.EVAL_ENABLED);
 
   return app;
 }
