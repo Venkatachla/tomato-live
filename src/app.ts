@@ -42,9 +42,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(jwt, { secret: config.JWT_SECRET });
   const pool = new Pool({ connectionString: config.DATABASE_URL });
   const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
+  const subscriber = redis.duplicate({ maxRetriesPerRequest: null });
   const queue = new Queue('dispatch', { connection: redis });
   const worker = new Worker('dispatch', async job => processDispatchJob(pool, redis, queue, job, 5000), { connection: redis });
-  app.addHook('onClose', async () => { await worker.close(); await queue.close(); await redis.quit(); await pool.end(); });
+  app.addHook('onClose', async () => { await worker.close(); await queue.close(); await subscriber.quit(); await redis.quit(); await pool.end(); });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
     request.log.error(error);
@@ -59,9 +60,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await registerAuthRoutes(app, pool);
   await registerEvalRoutes(app, pool, config.EVAL_ENABLED);
-  await registerOrderRoutes(app, pool, queue);
+  await registerOrderRoutes(app, pool, queue, redis);
   await registerPaymentRoutes(app, pool, config.PAYMENT_WEBHOOK_SECRET);
-  await registerRiderRoutes(app, pool, redis);
+  await registerRiderRoutes(app, pool, redis, subscriber);
   app.decorate('dispatchQueue', queue);
 
   return app;

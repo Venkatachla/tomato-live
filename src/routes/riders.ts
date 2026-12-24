@@ -7,6 +7,8 @@ export const RIDER_GEO_KEY = 'riders:geo';
 export const RIDER_LASTSEEN_KEY = 'riders:lastseen';
 const ONLINE_WINDOW_MS = 60_000;
 export type RiderDistance = { riderId: string; distanceMeters: number };
+function haversineMeters(lat1:number,lng1:number,lat2:number,lng2:number):number { const rad=(n:number)=>n*Math.PI/180;const dLat=rad(lat2-lat1),dLng=rad(lng2-lng1),a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLng/2)**2;return 6_371_000*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)); }
+function etaSeconds(lat:number,lng:number,destLat:number|null,destLng:number|null):number|null { if(destLat===null||destLng===null)return null;return Math.ceil(haversineMeters(lat,lng,destLat,destLng)/ (20_000/3600)); }
 
 export async function createOffer(pool: Pool, orderId: string, riderId: string): Promise<string> {
   const result = await pool.query<{ id: string }>("INSERT INTO dispatch_offers(order_id,rider_id,status,expires_at) VALUES($1,$2,'PENDING',now()+interval '30 seconds') RETURNING id", [orderId, riderId]);
@@ -52,7 +54,7 @@ export async function nearestOnlineRiders(redis: Redis, lat: number, lng: number
   });
 }
 
-export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redis: Redis): Promise<void> {
+export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redis: Redis, subscriber?: Redis): Promise<void> {
   const auth = (request: any): { sub: string; role: string } | null => { try { request.jwtVerify(); return request.user; } catch { return null; } };
   app.post('/api/riders/:id/location', { schema: { tags: ['riders'], body: { type: 'object', required: ['lat', 'lng'], properties: { lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 } }, additionalProperties: false } } }, async (request, reply) => {
     const user = auth(request);
@@ -66,7 +68,20 @@ export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redi
     pipeline.geoadd(RIDER_GEO_KEY, parsed.data.lng, parsed.data.lat, riderId);
     pipeline.zadd(RIDER_LASTSEEN_KEY, nowMs, riderId);
     await pipeline.exec();
+    const active=await pool.query<{id:string;status:string;restaurant_lat:number;restaurant_lng:number;delivery_lat:number|null;delivery_lng:number|null}>("SELECT o.id,o.status,rt.location_lat AS restaurant_lat,rt.location_lng AS restaurant_lng,o.delivery_lat,o.delivery_lng FROM orders o JOIN restaurants rt ON rt.user_id=o.restaurant_id WHERE o.rider_id=$1 AND o.status IN ('READY','PICKED_UP') ORDER BY (o.status='PICKED_UP') DESC LIMIT 1",[riderId]);
+    if(active.rowCount){const o=active.rows[0]!,destination=o.status==='PICKED_UP'?[o.delivery_lat,o.delivery_lng]:[o.restaurant_lat,o.restaurant_lng];await redis.publish(`order:${o.id}`,JSON.stringify({event:'location',data:{riderId,lat:parsed.data.lat,lng:parsed.data.lng,etaSeconds:etaSeconds(parsed.data.lat,parsed.data.lng,destination[0]!,destination[1]!)}}));}
     return { ok: true };
+  });
+  app.get('/api/orders/:id/track', async (request, reply) => {
+    const params=request.params as {id:string};const query=request.query as {token?:string};let user:{sub:string;role:string}|null=null;
+    try { const authHeader=request.headers.authorization;const bearer=authHeader?.startsWith('Bearer ')?authHeader.slice(7):undefined;const token=bearer??query.token;if(token){const payload=app.jwt.verify<{sub:string;role:string}>(token);user={sub:payload.sub,role:payload.role};} } catch { user=null; }
+    if(!user)return reply.code(401).send({error:{code:'REQUEST_ERROR',message:'Authentication required'}});
+    const result=await pool.query<any>('SELECT o.id,o.status,o.customer_id,o.restaurant_id,o.rider_id,o.delivery_lat,o.delivery_lng,rt.location_lat AS restaurant_lat,rt.location_lng AS restaurant_lng FROM orders o JOIN restaurants rt ON rt.user_id=o.restaurant_id WHERE o.id=$1',[params.id]);const order=result.rows[0];if(!order)return reply.code(404).send({error:{code:'REQUEST_ERROR',message:'Order not found'}});
+    if(user.role!=='admin'&&user.sub!==order.customer_id&&user.sub!==order.restaurant_id&&user.sub!==order.rider_id)return reply.code(403).send({error:{code:'REQUEST_ERROR',message:'Not authorized to track this order'}});
+    const raw=reply.raw;reply.hijack();raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});raw.write(`event: status\ndata: ${JSON.stringify({status:order.status,riderId:order.rider_id})}\n\n`);
+    if(order.rider_id){const position=await redis.geopos(RIDER_GEO_KEY,order.rider_id);const point=position[0];if(point?.[0]&&point?.[1]){const lng=Number(point[0]),lat=Number(point[1]),dest=order.status==='PICKED_UP'?[order.delivery_lat,order.delivery_lng]:[order.restaurant_lat,order.restaurant_lng];raw.write(`event: location\ndata: ${JSON.stringify({riderId:order.rider_id,lat,lng,etaSeconds:etaSeconds(lat,lng,dest[0],dest[1])})}\n\n`);}}
+    const channel=`order:${order.id}`;const handler=(received:string,message:string)=>{if(received!==channel)return;try{const event=JSON.parse(message);raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);}catch{}};
+    if(subscriber){subscriber.on('message',handler);await subscriber.subscribe(channel);}const heartbeat=setInterval(()=>raw.write(': heartbeat\n\n'),15_000);const cleanup=()=>{clearInterval(heartbeat);if(subscriber){subscriber.removeListener('message',handler);void subscriber.unsubscribe(channel);}};request.raw.on('close',cleanup);raw.on('close',cleanup);
   });
   app.get('/api/riders/:id/offers', { schema: { tags: ['riders'] } }, async (request, reply) => {
     const user = auth(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });

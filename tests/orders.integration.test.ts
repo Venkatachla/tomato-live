@@ -21,7 +21,7 @@ import { createHmac } from 'node:crypto';
 async function webhook(body:string,sig=signature(body)){return app.inject({method:'POST',url:'/api/payments/webhook',headers:{'content-type':'application/json','x-signature':sig},payload:body});}
 async function status(id:string,to:string,actor=restaurant,role='restaurant') { return app.inject({method:'POST',url:`/api/orders/${id}/status`,headers:{authorization:`Bearer ${token(actor,role)}`},payload:{status:to}}); }
 
-beforeAll(async()=>{ for(const file of ['001_users.sql','002_orders.sql','003_payment_events.sql']) await pool.query(await readFile(new URL(`../src/db/migrations/${file}`,import.meta.url),'utf8')); app=await appPromise; });
+beforeAll(async()=>{ for(const file of ['001_users.sql','002_orders.sql','003_payment_events.sql','004_dispatch.sql','005_order_destination.sql']) await pool.query(await readFile(new URL(`../src/db/migrations/${file}`,import.meta.url),'utf8')); app=await appPromise; });
 beforeEach(async()=>{ await pool.query('TRUNCATE payment_events,order_status_history,dispatch_offers,payments,orders,riders,restaurants,users RESTART IDENTITY CASCADE'); customer=await user('customer'); otherCustomer=await user('customer'); restaurant=await user('restaurant'); rider=await user('rider'); admin=await user('admin'); });
 afterAll(async()=>{ if(app) await app.close(); await pool.end(); });
 
