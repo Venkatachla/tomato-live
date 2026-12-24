@@ -13,7 +13,14 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE TABLE IF NOT EXISTS payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  status text NOT NULL CHECK (status IN ('PENDING','SUCCEEDED','FAILED'))
+  status text NOT NULL CHECK (status IN ('PENDING','SUCCEEDED','FAILED')),
+  UNIQUE(order_id)
+);
+CREATE TABLE IF NOT EXISTS payment_events (
+  event_id text PRIMARY KEY,
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  event_type text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS order_status_history (
   id bigserial PRIMARY KEY, order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,

@@ -8,6 +8,7 @@ import { Pool } from 'pg';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerEvalRoutes } from './routes/eval.js';
 import { registerOrderRoutes } from './routes/orders.js';
+import { registerPaymentRoutes } from './routes/payments.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
@@ -17,6 +18,12 @@ export type BuildAppOptions = {
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const config = options.config ?? readConfig();
   const app = Fastify({ logger: options.logger ?? config.NODE_ENV !== 'test' });
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+    if (request.url === '/api/payments/webhook') {
+      (request as typeof request & { rawBody?: Buffer }).rawBody = body as Buffer;
+    }
+    try { done(null, JSON.parse((body as Buffer).toString('utf8'))); } catch (error) { done(error as Error, undefined); }
+  });
 
   await app.register(swagger, {
     openapi: {
@@ -46,6 +53,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await registerAuthRoutes(app, pool);
   await registerEvalRoutes(app, pool, config.EVAL_ENABLED);
   await registerOrderRoutes(app, pool);
+  await registerPaymentRoutes(app, pool, config.PAYMENT_WEBHOOK_SECRET);
 
   return app;
 }
