@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.mkdirSync('dist/db/migrations',{recursive:true});for(const f of fs.readdirSync('src/db/migrations').filter(x=>x.endsWith('.sql')))fs.copyFileSync('src/db/migrations/'+f,'dist/db/migrations/'+f)\"",
+    "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
     "start": "node dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",

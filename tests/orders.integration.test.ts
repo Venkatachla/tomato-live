@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { buildApp } from '../src/app.js';
 import { readConfig } from '../src/config/env.js';
 
-const url = process.env.TEST_DATABASE_URL ?? 'postgres://tomato:tomato@localhost:5432/tomato_live_test';
+const url = process.env.TEST_DATABASE_URL;
+if (!url) throw new Error('TEST_DATABASE_URL is required for PostgreSQL order integration tests. Set it in .env or the test environment.');
 const pool = new Pool({ connectionString: url });
 const config = readConfig({ NODE_ENV:'test',HOST:'127.0.0.1',PORT:'3000',DATABASE_URL:url,REDIS_URL:'redis://localhost:6379',JWT_SECRET:'a'.repeat(40),PAYMENT_WEBHOOK_SECRET:'test',EVAL_ENABLED:'false' });
 const appPromise = buildApp({ config, logger:false });
