@@ -13,11 +13,33 @@ npm install
 npm run dev
 ```
 
-OpenAPI UI: `http://localhost:3000/docs`. The foundation does not yet connect application repositories to PostgreSQL or Redis; those are planned module work.
+OpenAPI UI: `http://localhost:3001/docs`. The foundation does not yet connect application repositories to PostgreSQL or Redis; those are planned module work.
 
 ## Environment
 
 See [.env.example](.env.example). `JWT_SECRET` must be at least 32 characters. `PAYMENT_WEBHOOK_SECRET` defaults in the example to the mock contract value `whsec_aiopen_r2_test`; use environment configuration and never commit a production secret. `EVAL_ENABLED` is false by default.
+
+## Deploying to Railway
+
+`railway.json` sets the build, pre-deploy migration (`npm run migrate`), start command and the `/health` check. The API and the BullMQ dispatch worker run in one service. Add a Postgres and a Redis service to the project, then set these variables on the app service.
+
+| Variable | Needed |
+|---|---|
+| `DATABASE_URL` | Required. Reference the Postgres service's variable. |
+| `REDIS_URL` | Required. Reference the Redis service's variable. |
+| `JWT_SECRET` | Required, at least 32 characters. |
+| `PAYMENT_WEBHOOK_SECRET` | Required. Do not reuse the mock value from `.env.example`. |
+| `EVAL_ENABLED` | Optional, off by default. When on, anyone can create test accounts. |
+| `ANTHROPIC_API_KEY` | Optional. Without it and `SUPPORT_MODEL`, support answers without AI. |
+| `SUPPORT_MODEL` | Optional. |
+| `PORT` | Set by Railway. |
+| `DATABASE_SSL` | Optional, off by default. Encrypts without verifying the certificate. |
+| `DISPATCH_RADIUS_KM` | Optional. Validated at startup, but dispatch currently uses a fixed 5 km radius. |
+| `NODE_ENV` | Optional. Use `production`. |
+| `ADMIN_EMAIL` | Only for `npm run db:seed-admin`. |
+| `ADMIN_PASSWORD` | Only for `npm run db:seed-admin`. |
+| `TEST_DATABASE_URL` | Tests only. Do not set it on Railway. |
+| `SIMULATE_BASE` | Simulator only. |
 
 ## Contract defaults (assumptions)
 

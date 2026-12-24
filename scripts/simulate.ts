@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import 'dotenv/config';
 
-const args=process.argv.slice(2);const option=(name:string,fallback:number)=>{const i=args.indexOf(name);const value=i<0?fallback:Number(args[i+1]);if(!Number.isInteger(value)||value<1)throw new Error(`${name} must be a positive integer`);return value;};const orderCount=option('--orders',300),riderCount=option('--riders',100);const baseIndex=args.indexOf('--base');const base=baseIndex>=0?args[baseIndex+1]:(process.env.SIMULATE_BASE??`http://127.0.0.1:${process.env.PORT??'3000'}`);
+const args=process.argv.slice(2);const option=(name:string,fallback:number)=>{const i=args.indexOf(name);const value=i<0?fallback:Number(args[i+1]);if(!Number.isInteger(value)||value<1)throw new Error(`${name} must be a positive integer`);return value;};const orderCount=option('--orders',300),riderCount=option('--riders',100);const baseIndex=args.indexOf('--base');const base=baseIndex>=0?args[baseIndex+1]:(process.env.SIMULATE_BASE??`http://127.0.0.1:${process.env.PORT??'3001'}`);
 const apiBase=base.replace(/\/$/,'');
 const errors=new Map<number,number>();const assignments=new Map<string,number>();const readyAt=new Map<string,number>();const assignmentMs:number[]=[];let delivered=0,unassigned=0,acceptedWinners=0,ordersCreated=0;let aboveCapacity=0,keepRunning=true,excessiveServerErrors=false;
 type Actor={id:string;token:string;capacity?:number};
