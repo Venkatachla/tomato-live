@@ -13,6 +13,7 @@ import { Redis } from 'ioredis';
 import { Queue, Worker } from 'bullmq';
 import { registerRiderRoutes } from './routes/riders.js';
 import { processDispatchJob } from './dispatch/engine.js';
+import { registerSupportRoutes } from './routes/support.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
@@ -63,6 +64,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await registerOrderRoutes(app, pool, queue, redis);
   await registerPaymentRoutes(app, pool, config.PAYMENT_WEBHOOK_SECRET);
   await registerRiderRoutes(app, pool, redis, subscriber);
+  await registerSupportRoutes(app, pool, redis);
   app.decorate('dispatchQueue', queue);
 
   return app;
