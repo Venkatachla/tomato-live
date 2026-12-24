@@ -27,7 +27,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (request.url === '/api/payments/webhook') {
       (request as typeof request & { rawBody?: Buffer }).rawBody = body as Buffer;
     }
-    try { done(null, JSON.parse((body as Buffer).toString('utf8'))); } catch (error) { done(error as Error, undefined); }
+    const raw = (body as Buffer).toString('utf8');
+    if (!raw.trim()) { done(null, {}); return; }
+    try { done(null, JSON.parse(raw)); } catch {
+      const error = new Error('Malformed JSON request body') as Error & { statusCode: number; code: string };
+      error.statusCode = 400;
+      error.code = 'INVALID_JSON';
+      done(error, undefined);
+    }
   });
 
   await app.register(swagger, {
@@ -54,7 +61,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     else request.log.error(error);
     void reply.status(statusCode).send({
       error: {
-        code: statusCode === 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',
+        code: statusCode === 500 ? 'INTERNAL_ERROR' : (error as FastifyError & { code?: string }).code === 'INVALID_JSON' ? 'INVALID_JSON' : 'REQUEST_ERROR',
         message: statusCode === 500 ? 'An unexpected error occurred' : error.message,
       },
     });
