@@ -1,14 +1,14 @@
 import 'dotenv/config';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { Pool } from 'pg';
 import { readConfig } from '../config/env.js';
 
 const pool = new Pool({ connectionString: readConfig().DATABASE_URL });
 try {
-  const sqlUrl = new URL('../../src/db/migrations/001_users.sql', import.meta.url);
-  const builtSqlUrl = new URL('./migrations/001_users.sql', import.meta.url);
-  let sql: string;
-  try { sql = await readFile(builtSqlUrl, 'utf8'); } catch { sql = await readFile(sqlUrl, 'utf8'); }
-  await pool.query(sql);
-  console.log('Applied migration 001_users.sql');
+  let directory = new URL('./migrations/', import.meta.url);
+  try { await readdir(directory); } catch { directory = new URL('../../src/db/migrations/', import.meta.url); }
+  for (const file of (await readdir(directory)).filter(x => x.endsWith('.sql')).sort()) {
+    await pool.query(await readFile(new URL(file, directory), 'utf8'));
+    console.log(`Applied migration ${file}`);
+  }
 } finally { await pool.end(); }

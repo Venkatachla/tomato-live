@@ -1,0 +1,27 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
+import { readFile } from 'node:fs/promises';
+import { buildApp } from '../src/app.js';
+import { readConfig } from '../src/config/env.js';
+
+const url = process.env.TEST_DATABASE_URL ?? 'postgres://tomato:tomato@localhost:5432/tomato_live_test';
+const pool = new Pool({ connectionString: url });
+const config = readConfig({ NODE_ENV:'test',HOST:'127.0.0.1',PORT:'3000',DATABASE_URL:url,REDIS_URL:'redis://localhost:6379',JWT_SECRET:'a'.repeat(40),PAYMENT_WEBHOOK_SECRET:'test',EVAL_ENABLED:'false' });
+const appPromise = buildApp({ config, logger:false });
+let app: Awaited<typeof appPromise>;
+let customer: string, otherCustomer: string, restaurant: string, rider: string, admin: string;
+const token = (id:string,role:string) => app.jwt.sign({sub:id,role});
+async function user(role:string) { const r=await pool.query<{id:string}>('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3) RETURNING id',[`${crypto.randomUUID()}@test.invalid`,'x',role]); if(role==='restaurant') await pool.query('INSERT INTO restaurants(user_id,location_lat,location_lng) VALUES($1,0,0)',[r.rows[0]!.id]); return r.rows[0]!.id; }
+async function order(key=crypto.randomUUID(),owner=customer) { const r=await app.inject({method:'POST',url:'/api/orders',headers:{authorization:`Bearer ${token(owner,'customer')}`,'idempotency-key':key},payload:{restaurant_id:restaurant,total:100}}); return r; }
+async function status(id:string,to:string,actor=restaurant,role='restaurant') { return app.inject({method:'POST',url:`/api/orders/${id}/status`,headers:{authorization:`Bearer ${token(actor,role)}`},payload:{status:to}}); }
+
+beforeAll(async()=>{ for(const file of ['001_users.sql','002_orders.sql']) await pool.query(await readFile(new URL(`../src/db/migrations/${file}`,import.meta.url),'utf8')); app=await appPromise; });
+beforeEach(async()=>{ await pool.query('TRUNCATE order_status_history,payments,orders,riders,restaurants,users CASCADE'); customer=await user('customer'); otherCustomer=await user('customer'); restaurant=await user('restaurant'); rider=await user('rider'); admin=await user('admin'); });
+afterAll(async()=>{ if(app) await app.close(); await pool.end(); });
+
+describe('orders on local PostgreSQL',()=>{
+ it('replays an identical idempotency request as one row and rejects changed bodies',async()=>{ const key=crypto.randomUUID();const a=await order(key),b=await order(key);expect(a.statusCode).toBe(201);expect(b.json().id).toBe(a.json().id);expect((await pool.query('SELECT id FROM orders')).rowCount).toBe(1);const c=await app.inject({method:'POST',url:'/api/orders',headers:{authorization:`Bearer ${token(customer,'customer')}`,'idempotency-key':key},payload:{restaurant_id:restaurant,total:101}});expect(c.statusCode).toBe(409); });
+ it('serializes ten parallel same-key requests and scopes keys by customer',async()=>{const key=crypto.randomUUID();const rs=await Promise.all(Array.from({length:10},()=>order(key)));expect(new Set(rs.map(r=>r.json().id)).size).toBe(1);expect((await pool.query('SELECT id FROM orders')).rowCount).toBe(1);const second=await order(key,otherCustomer);expect(second.statusCode).toBe(201);expect(second.json().id).not.toBe(rs[0]!.json().id);expect((await pool.query('SELECT id FROM orders')).rowCount).toBe(2);});
+ it('checks legal transitions, payment gate, illegal transitions, roles, and ownership',async()=>{const o=(await order()).json();expect((await status(o.id,'ACCEPTED')).statusCode).toBe(409);await pool.query("INSERT INTO payments(order_id,status) VALUES($1,'SUCCEEDED')",[o.id]);expect((await status(o.id,'ACCEPTED',customer,'customer')).statusCode).toBe(403);expect((await status(o.id,'ACCEPTED')).statusCode).toBe(200);expect((await status(o.id,'ACCEPTED')).statusCode).toBe(409);expect((await status(o.id,'READY')).statusCode).toBe(200);expect((await status(o.id,'ACCEPTED')).statusCode).toBe(409);expect((await status(o.id,'PICKED_UP',rider,'rider')).statusCode).toBe(403);await pool.query('UPDATE orders SET rider_id=$2 WHERE id=$1',[o.id,rider]);expect((await status(o.id,'PICKED_UP',rider,'rider')).statusCode).toBe(200);expect((await status(o.id,'DELIVERED',rider,'rider')).statusCode).toBe(200);expect((await status(o.id,'CANCELLED',customer,'customer')).statusCode).toBe(409);const bad=await order();expect((await status(bad.json().id,'DELIVERED',rider,'rider')).statusCode).toBe(409);expect((await status(bad.json().id,'CANCELLED',otherCustomer,'customer')).statusCode).toBe(403);const get=await app.inject({method:'GET',url:`/api/orders/${o.id}`,headers:{authorization:`Bearer ${token(otherCustomer,'customer')}`}});expect(get.statusCode).toBe(403);});
+ it('allows customer/admin cancellation before pickup and records history',async()=>{for(const [who,role] of [[customer,'customer'],[admin,'admin']] as const){const o=(await order()).json();expect((await status(o.id,'CANCELLED',who,role)).statusCode).toBe(200);}const o=(await order()).json();await pool.query("INSERT INTO payments(order_id,status) VALUES($1,'SUCCEEDED')",[o.id]);await status(o.id,'ACCEPTED');await status(o.id,'READY');await pool.query('UPDATE orders SET rider_id=$2 WHERE id=$1',[o.id,rider]);await status(o.id,'PICKED_UP',rider,'rider');expect((await status(o.id,'CANCELLED',admin,'admin')).statusCode).toBe(409);expect((await pool.query('SELECT to_status FROM order_status_history WHERE order_id=$1 ORDER BY id',[o.id])).rows.map(x=>x.to_status)).toEqual(['PLACED','ACCEPTED','READY','PICKED_UP']);});
+});

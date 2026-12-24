@@ -35,9 +35,16 @@ No test logins are seeded in the foundation.
 
 The agreed paths are `POST /api/orders` (with `Idempotency-Key`), `POST /api/orders/:id/status`, rider location and offer routes, `GET /api/orders/:id`, `GET /api/orders/:id/track` (SSE), `POST /api/support/ask`, `POST /api/payments/webhook`, and gated `POST /api/eval/actors`. Route payloads beyond those explicitly given are pending the proposed defaults above. SSE event shape is not specified yet.
 
+## Order cancellation rules
+
+- Customers may cancel their own order while it is `PLACED`, `ACCEPTED`, or `READY`.
+- Admins may cancel an order while it is `PLACED`, `ACCEPTED`, or `READY`.
+- Restaurants and riders cannot cancel orders. Orders cannot be cancelled after pickup.
+- Every cancellation is recorded in `order_status_history` with its actor.
+
 ## Tests and simulator
 
-Run tests with `npm test`. The simulator and its command are not implemented yet; they will be added with the simulator module.
+Run tests with `npm test`. Orders integration tests use `TEST_DATABASE_URL` (defaults to `postgres://tomato:tomato@localhost:5432/tomato_live_test`) and require a local PostgreSQL server. The test database tables are cleared between tests. The simulator and its command are not implemented yet; they will be added with the simulator module.
 
 ## Feature status
 

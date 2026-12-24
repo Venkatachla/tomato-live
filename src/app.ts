@@ -7,6 +7,7 @@ import { readConfig, type AppConfig } from './config/env.js';
 import { Pool } from 'pg';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerEvalRoutes } from './routes/eval.js';
+import { registerOrderRoutes } from './routes/orders.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
@@ -44,6 +45,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await registerAuthRoutes(app, pool);
   await registerEvalRoutes(app, pool, config.EVAL_ENABLED);
+  await registerOrderRoutes(app, pool);
 
   return app;
 }
