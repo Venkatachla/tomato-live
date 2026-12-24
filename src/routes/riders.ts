@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
@@ -72,16 +73,19 @@ export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redi
     if(active.rowCount){const o=active.rows[0]!,destination=o.status==='PICKED_UP'?[o.delivery_lat,o.delivery_lng]:[o.restaurant_lat,o.restaurant_lng];await redis.publish(`order:${o.id}`,JSON.stringify({event:'location',data:{riderId,lat:parsed.data.lat,lng:parsed.data.lng,etaSeconds:etaSeconds(parsed.data.lat,parsed.data.lng,destination[0]!,destination[1]!)}}));}
     return { ok: true };
   });
+  // Open SSE streams would otherwise keep app.close() waiting during a redeploy.
+  const streams = new Set<ServerResponse>();
+  app.addHook('preClose', async () => { for (const stream of streams) { stream.end(); stream.req.socket.end(); } });
   app.get('/api/orders/:id/track', async (request, reply) => {
     const params=request.params as {id:string};const query=request.query as {token?:string};let user:{sub:string;role:string}|null=null;
     try { const authHeader=request.headers.authorization;const bearer=authHeader?.startsWith('Bearer ')?authHeader.slice(7):undefined;const token=bearer??query.token;if(token){const payload=app.jwt.verify<{sub:string;role:string}>(token);user={sub:payload.sub,role:payload.role};} } catch { user=null; }
     if(!user)return reply.code(401).send({error:{code:'REQUEST_ERROR',message:'Authentication required'}});
     const result=await pool.query<any>('SELECT o.id,o.status,o.customer_id,o.restaurant_id,o.rider_id,o.delivery_lat,o.delivery_lng,rt.location_lat AS restaurant_lat,rt.location_lng AS restaurant_lng FROM orders o JOIN restaurants rt ON rt.user_id=o.restaurant_id WHERE o.id=$1',[params.id]);const order=result.rows[0];if(!order)return reply.code(404).send({error:{code:'REQUEST_ERROR',message:'Order not found'}});
     if(user.role!=='admin'&&user.sub!==order.customer_id&&user.sub!==order.restaurant_id&&user.sub!==order.rider_id)return reply.code(403).send({error:{code:'REQUEST_ERROR',message:'Not authorized to track this order'}});
-    const raw=reply.raw;reply.hijack();raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});raw.write(`event: status\ndata: ${JSON.stringify({status:order.status,riderId:order.rider_id})}\n\n`);
+    const raw=reply.raw;reply.hijack();streams.add(raw);raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});raw.write(`event: status\ndata: ${JSON.stringify({status:order.status,riderId:order.rider_id})}\n\n`);
     if(order.rider_id){const position=await redis.geopos(RIDER_GEO_KEY,order.rider_id);const point=position[0];if(point?.[0]&&point?.[1]){const lng=Number(point[0]),lat=Number(point[1]),dest=order.status==='PICKED_UP'?[order.delivery_lat,order.delivery_lng]:[order.restaurant_lat,order.restaurant_lng];raw.write(`event: location\ndata: ${JSON.stringify({riderId:order.rider_id,lat,lng,etaSeconds:etaSeconds(lat,lng,dest[0],dest[1])})}\n\n`);}}
     const channel=`order:${order.id}`;const handler=(received:string,message:string)=>{if(received!==channel)return;try{const event=JSON.parse(message);raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);}catch{}};
-    if(subscriber){subscriber.on('message',handler);await subscriber.subscribe(channel);}const heartbeat=setInterval(()=>raw.write(': heartbeat\n\n'),15_000);const cleanup=()=>{clearInterval(heartbeat);if(subscriber){subscriber.removeListener('message',handler);void subscriber.unsubscribe(channel);}};request.raw.on('close',cleanup);raw.on('close',cleanup);
+    if(subscriber){subscriber.on('message',handler);await subscriber.subscribe(channel);}const heartbeat=setInterval(()=>raw.write(': heartbeat\n\n'),15_000);const cleanup=()=>{streams.delete(raw);clearInterval(heartbeat);if(subscriber){subscriber.removeListener('message',handler);subscriber.unsubscribe(channel).catch(()=>{});}};request.raw.on('close',cleanup);raw.on('close',cleanup);
   });
   app.get('/api/riders/:id/offers', { schema: { tags: ['riders'] } }, async (request, reply) => {
     const user = await authenticate(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
