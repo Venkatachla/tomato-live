@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hashPassword } from '../auth.js';
 import { errorResponseSchema } from '../schemas.js';
@@ -26,7 +26,7 @@ export async function registerEvalRoutes(app: FastifyInstance, pool: Pool, enabl
       await client.query('BEGIN');
       for (const [role, count] of [['rider', input.riders], ['restaurant', input.restaurants], ['customer', input.customers]] as const) {
         for (let i = 0; i < count; i++) {
-          const email = `eval-${randomBytes(16).toString('hex')}@local.invalid`;
+          const email = `eval-${randomUUID()}-${randomBytes(8).toString('hex')}@local.invalid`;
           const result = await client.query<{ id: string }>('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3) RETURNING id', [email, await hashPassword(randomBytes(32).toString('hex')), role]);
           const id = result.rows[0]!.id;
           if (role === 'rider') {

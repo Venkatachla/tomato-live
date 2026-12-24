@@ -49,8 +49,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.addHook('onClose', async () => { await worker.close(); await queue.close(); await subscriber.quit(); await redis.quit(); await pool.end(); });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
-    request.log.error(error);
     const statusCode = error.statusCode && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+    if (statusCode === 500) request.log.error({ message: error.message, stack: error.stack }, 'request failed');
+    else request.log.error(error);
     void reply.status(statusCode).send({
       error: {
         code: statusCode === 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
+import { authenticate } from '../auth.js';
 
 export const RIDER_GEO_KEY = 'riders:geo';
 export const RIDER_LASTSEEN_KEY = 'riders:lastseen';
@@ -55,9 +56,8 @@ export async function nearestOnlineRiders(redis: Redis, lat: number, lng: number
 }
 
 export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redis: Redis, subscriber?: Redis): Promise<void> {
-  const auth = (request: any): { sub: string; role: string } | null => { try { request.jwtVerify(); return request.user; } catch { return null; } };
   app.post('/api/riders/:id/location', { schema: { tags: ['riders'], body: { type: 'object', required: ['lat', 'lng'], properties: { lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 } }, additionalProperties: false } } }, async (request, reply) => {
-    const user = auth(request);
+    const user = await authenticate(request);
     if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
     const riderId = (request.params as { id: string }).id;
     if (user.role !== 'rider' || user.sub !== riderId) return reply.code(403).send({ error: { code: 'REQUEST_ERROR', message: 'Riders can only post their own location' } });
@@ -84,12 +84,12 @@ export async function registerRiderRoutes(app: FastifyInstance, pool: Pool, redi
     if(subscriber){subscriber.on('message',handler);await subscriber.subscribe(channel);}const heartbeat=setInterval(()=>raw.write(': heartbeat\n\n'),15_000);const cleanup=()=>{clearInterval(heartbeat);if(subscriber){subscriber.removeListener('message',handler);void subscriber.unsubscribe(channel);}};request.raw.on('close',cleanup);raw.on('close',cleanup);
   });
   app.get('/api/riders/:id/offers', { schema: { tags: ['riders'] } }, async (request, reply) => {
-    const user = auth(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
+    const user = await authenticate(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
     const riderId = (request.params as { id: string }).id; if (user.role !== 'rider' || user.sub !== riderId) return reply.code(403).send({ error: { code: 'REQUEST_ERROR', message: 'Riders can only view their own offers' } });
-    const result = await pool.query("SELECT id AS offer_id,order_id FROM dispatch_offers WHERE rider_id=$1 AND state='PENDING' AND expires_at>now() ORDER BY created_at", [riderId]); return { offers: result.rows };
+    const result = await pool.query("SELECT id AS offer_id,order_id FROM dispatch_offers WHERE rider_id=$1 AND status='PENDING' AND expires_at>now() ORDER BY created_at", [riderId]); return { offers: result.rows };
   });
   app.post('/api/riders/:id/offers/:offerId/accept', { schema: { tags: ['riders'] } }, async (request, reply) => {
-    const user = auth(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
+    const user = await authenticate(request); if (!user) return reply.code(401).send({ error: { code: 'REQUEST_ERROR', message: 'Authentication required' } });
     const riderId = (request.params as { id: string }).id; if (user.role !== 'rider' || user.sub !== riderId) return reply.code(403).send({ error: { code: 'REQUEST_ERROR', message: 'Riders can only accept their own offers' } });
     const offerId = (request.params as { offerId: string }).offerId;
     const ownership = await pool.query<{ rider_id: string }>('SELECT rider_id FROM dispatch_offers WHERE id=$1', [offerId]);

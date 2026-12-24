@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "simulate": "tsx scripts/simulate.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed-admin": "tsx src/db/seed-admin.ts"
   },

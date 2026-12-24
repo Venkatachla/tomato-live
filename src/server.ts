@@ -5,6 +5,13 @@ import { readConfig } from './config/env.js';
 const config = readConfig();
 const app = await buildApp({ config });
 
+process.on('unhandledRejection', (reason) => {
+  app.log.error({ reason }, 'unhandled promise rejection');
+});
+process.on('uncaughtExceptionMonitor', (error, origin) => {
+  app.log.fatal({ err: error, origin }, 'uncaught exception');
+});
+
 try {
   await app.listen({ host: config.HOST, port: config.PORT });
 } catch (error) {
