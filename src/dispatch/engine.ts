@@ -1,0 +1,19 @@
+import type { Pool } from 'pg';
+import { Redis } from 'ioredis';
+
+export const LOCATION_KEY='riders:geo';
+export const lastSeenKey=(id:string)=>`riders:last-seen:${id}`;
+export async function dispatchOrder(pool:Pool,redis:Redis,orderId:string,radiusKm:number):Promise<void>{
+ const r=await pool.query<{id:string}>('SELECT user_id AS id FROM riders');const ids=r.rows.map(x=>x.id);if(!ids.length)return;
+ const seen=await Promise.all(ids.map(id=>redis.get(lastSeenKey(id))));const live=ids.filter((_,i)=>seen[i]!==null&&Date.now()-Number(seen[i])<=60_000);if(!live.length)return;
+ const origin=await pool.query<{lat:number;lng:number}>('SELECT r.location_lat AS lat,r.location_lng AS lng FROM orders o JOIN restaurants r ON r.user_id=o.restaurant_id WHERE o.id=$1 AND o.status=\'READY\' AND o.rider_id IS NULL',[orderId]);if(!origin.rowCount)return;
+ const raw=(await redis.geosearch(LOCATION_KEY,'FROMLONLAT',origin.rows[0]!.lng,origin.rows[0]!.lat,'BYRADIUS',radiusKm,'km','WITHDIST','ASC')) as Array<[string,string]>;
+ const candidates=raw.map((item:[string,string])=>({id:String(item[0]),distance:Number(item[1])})).filter(x=>live.includes(x.id));
+ const selected=await pool.query<{id:string}>('SELECT u.id FROM users u JOIN riders r ON r.user_id=u.id WHERE u.id=ANY($1::uuid[]) AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.rider_id=u.id AND o.status IN (\'PICKED_UP\')) ORDER BY array_position($1::uuid[],u.id) LIMIT 1',[candidates.map(x=>x.id)]);
+ if(!selected.rowCount)return;const offer=await pool.query('INSERT INTO dispatch_offers(order_id,rider_id,state,expires_at) SELECT $1,$2,\'PENDING\',now()+interval \'30 seconds\' WHERE NOT EXISTS(SELECT 1 FROM orders WHERE id=$1 AND rider_id IS NOT NULL) ON CONFLICT(order_id,rider_id) DO NOTHING RETURNING id',[orderId,selected.rows[0]!.id]);if(!offer.rowCount)return;
+ setTimeout(async()=>{try{await pool.query("UPDATE dispatch_offers SET state='EXPIRED' WHERE id=$1 AND state='PENDING' AND expires_at<=now()",[offer.rows[0]!.id]);const pending=await pool.query('SELECT state FROM dispatch_offers WHERE id=$1',[offer.rows[0]!.id]);if(pending.rows[0]?.state==='EXPIRED')await dispatchOrder(pool,redis,orderId,radiusKm);}catch{}},30_100).unref();
+}
+export async function acceptOffer(pool:Pool,offerId:string,riderId:string){const c=await pool.connect();try{await c.query('BEGIN');const q=await c.query<any>('SELECT * FROM dispatch_offers WHERE id=$1 FOR UPDATE',[offerId]);const offer=q.rows[0];if(!offer){await c.query('ROLLBACK');return {error:'Offer not found',status:404};}if(offer.rider_id!==riderId){await c.query('ROLLBACK');return {error:'Offer belongs to another rider',status:403};}if(offer.state!=='PENDING'||new Date(offer.expires_at).getTime()<=Date.now()){await c.query("UPDATE dispatch_offers SET state='EXPIRED' WHERE id=$1 AND state='PENDING'",[offerId]);await c.query('COMMIT');return {error:'Offer has expired or is no longer pending',status:409};}
+ const order=await c.query<any>("UPDATE orders SET rider_id=$2 WHERE id=$1 AND rider_id IS NULL AND status='READY' RETURNING id",[offer.order_id,riderId]);if(!order.rowCount){await c.query('ROLLBACK');return {error:'Order is already assigned or no longer ready',status:409};}
+ const capacity=await c.query<any>('SELECT capacity FROM riders WHERE user_id=$1 FOR UPDATE',[riderId]);const active=await c.query<{n:number}>("SELECT count(*)::int AS n FROM orders WHERE rider_id=$1 AND status='PICKED_UP'",[riderId]);if(!capacity.rowCount||active.rows[0]!.n>=capacity.rows[0]!.capacity){await c.query('ROLLBACK');return {error:'Rider capacity is full',status:409};}
+ await c.query("UPDATE dispatch_offers SET state=CASE WHEN id=$1 THEN 'ACCEPTED' ELSE 'DECLINED' END WHERE order_id=$2 AND state='PENDING'",[offerId,offer.order_id]);await c.query('COMMIT');return {ok:true};}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}

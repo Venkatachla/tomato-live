@@ -9,6 +9,10 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerEvalRoutes } from './routes/eval.js';
 import { registerOrderRoutes } from './routes/orders.js';
 import { registerPaymentRoutes } from './routes/payments.js';
+import { Redis } from 'ioredis';
+import { Queue, Worker } from 'bullmq';
+import { registerRiderRoutes } from './routes/riders.js';
+import { dispatchOrder } from './dispatch/engine.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
@@ -37,7 +41,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(swaggerUi, { routePrefix: '/docs' });
   await app.register(jwt, { secret: config.JWT_SECRET });
   const pool = new Pool({ connectionString: config.DATABASE_URL });
-  app.addHook('onClose', async () => { await pool.end(); });
+  const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
+  const queue = new Queue('dispatch', { connection: redis });
+  const worker = new Worker('dispatch', async job => dispatchOrder(pool, redis, job.data.orderId, config.DISPATCH_RADIUS_KM), { connection: redis });
+  app.addHook('onClose', async () => { await worker.close(); await queue.close(); await redis.quit(); await pool.end(); });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
     request.log.error(error);
@@ -54,6 +61,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await registerEvalRoutes(app, pool, config.EVAL_ENABLED);
   await registerOrderRoutes(app, pool);
   await registerPaymentRoutes(app, pool, config.PAYMENT_WEBHOOK_SECRET);
+  await registerRiderRoutes(app, pool, redis);
+  app.decorate('dispatchQueue', queue);
 
   return app;
 }
