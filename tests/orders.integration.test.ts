@@ -22,7 +22,7 @@ async function webhook(body:string,sig=signature(body)){return app.inject({metho
 async function status(id:string,to:string,actor=restaurant,role='restaurant') { return app.inject({method:'POST',url:`/api/orders/${id}/status`,headers:{authorization:`Bearer ${token(actor,role)}`},payload:{status:to}}); }
 
 beforeAll(async()=>{ for(const file of ['001_users.sql','002_orders.sql','003_payment_events.sql']) await pool.query(await readFile(new URL(`../src/db/migrations/${file}`,import.meta.url),'utf8')); app=await appPromise; });
-beforeEach(async()=>{ await pool.query('TRUNCATE payment_events,order_status_history,payments,orders,riders,restaurants,users CASCADE'); customer=await user('customer'); otherCustomer=await user('customer'); restaurant=await user('restaurant'); rider=await user('rider'); admin=await user('admin'); });
+beforeEach(async()=>{ await pool.query('TRUNCATE payment_events,order_status_history,dispatch_offers,payments,orders,riders,restaurants,users RESTART IDENTITY CASCADE'); customer=await user('customer'); otherCustomer=await user('customer'); restaurant=await user('restaurant'); rider=await user('rider'); admin=await user('admin'); });
 afterAll(async()=>{ if(app) await app.close(); await pool.end(); });
 
 describe('orders on local PostgreSQL',()=>{
