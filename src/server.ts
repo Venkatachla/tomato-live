@@ -6,7 +6,7 @@ const config = readConfig();
 const app = await buildApp({ config });
 
 process.on('unhandledRejection', (reason) => {
-  app.log.error({ reason }, 'unhandled promise rejection');
+  app.log.error({ reason: reason instanceof Error ? reason.message : String(reason) }, 'unhandled promise rejection');
 });
 process.on('uncaughtExceptionMonitor', (error, origin) => {
   app.log.fatal({ err: error, origin }, 'uncaught exception');

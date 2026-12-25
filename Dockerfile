@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm install
 COPY tsconfig.json vitest.config.ts ./
 COPY src ./src
+COPY scripts ./scripts
 COPY tests ./tests
 RUN npm run build
 
