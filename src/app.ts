@@ -3,6 +3,7 @@ import type { FastifyError } from '@fastify/error';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import jwt from '@fastify/jwt';
+import type { EventEmitter } from 'node:events';
 import { readConfig, type AppConfig } from './config/env.js';
 import { Pool } from 'pg';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -53,6 +54,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const subscriber = redis.duplicate({ maxRetriesPerRequest: null });
   const queue = new Queue('dispatch', { connection: redis });
   const worker = new Worker('dispatch', async job => processDispatchJob(pool, redis, queue, job, 5000), { connection: redis });
+  // Log only the message: Redis error objects can carry the AUTH arguments, including the password.
+  const sources: Record<string, EventEmitter> = { redis, subscriber, queue, worker };
+  for (const [name, source] of Object.entries(sources)) {
+    source.on('error', (error: Error) => app.log.error({ source: name }, error.message));
+  }
   app.addHook('onClose', async () => { await worker.close(); await queue.close(); await subscriber.quit(); await redis.quit(); await pool.end(); });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -65,6 +71,17 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         message: statusCode === 500 ? 'An unexpected error occurred' : error.message,
       },
     });
+  });
+
+  app.get('/health', async (_request, reply) => {
+    const check = async (probe: () => Promise<unknown>) => {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('timeout')), 2000); });
+      try { await Promise.race([probe(), timeout]); return 'ok'; } catch { return 'error'; } finally { clearTimeout(timer); }
+    };
+    const [database, cache] = await Promise.all([check(() => pool.query('SELECT 1')), check(() => redis.ping())]);
+    const healthy = database === 'ok' && cache === 'ok';
+    return reply.code(healthy ? 200 : 503).send({ status: healthy ? 'ok' : 'error', database, redis: cache });
   });
 
   await registerAuthRoutes(app, pool);

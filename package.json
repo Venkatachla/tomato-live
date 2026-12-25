@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "simulate": "tsx scripts/simulate.ts",
     "db:migrate": "tsx src/db/migrate.ts",
+    "migrate": "node dist/db/migrate.js",
     "db:seed-admin": "tsx src/db/seed-admin.ts"
   },
   "dependencies": {
